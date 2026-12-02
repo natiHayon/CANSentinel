@@ -43,6 +43,68 @@ function busy(btn, on, label) {
 }
 
 /* ---- Log ---- */
+function renderIdTable(ids) {
+  let h = "<table><tr><th>CAN ID</th><th>Frames</th><th>DLC</th><th>Cycle (ms)</th></tr>";
+  ids.forEach((x) => {
+    h += "<tr class='idrow' data-id='" + esc(x.id) + "' style='cursor:pointer' title='Watch this ID'>" +
+      "<td class='mono'>" + x.id + "</td><td>" + x.frames +
+      "</td><td>" + x.dlc + "</td><td>" + x.cycle_ms + "</td></tr>";
+  });
+  $("#idTableWrap").innerHTML = h + "</table>";
+  $$("#idTableWrap tr.idrow").forEach((tr) => {
+    tr.onclick = () => {
+      $("#inspId").value = tr.dataset.id;
+      inspectId(tr.dataset.id);
+    };
+  });
+}
+
+function renderInspect(j) {
+  const out = $("#inspOut");
+  if (!j || !j.bytes) { out.innerHTML = ""; return; }
+  let h = "<div class='mk' style='margin-bottom:8px'>Watching <b class='mono'>" + esc(j.id) +
+    "</b> — " + j.frames.toLocaleString() + " frames · DLC " + j.dlc +
+    " · ~" + j.cycle_ms + " ms. <span class='hint'>held = few stable values (gear/lock); counter = ticks every frame</span></div>";
+  h += "<table><tr><th>byte</th><th>kind</th><th>changes</th><th>values seen</th><th>change timeline (t+sec → value)</th></tr>";
+  j.bytes.forEach((b) => {
+    const kindCls = b.kind === "held" ? "ok" : (b.kind === "counter" ? "mut" : (b.kind === "constant" ? "mut" : "warn"));
+    const vals = (b.values || []).join(" ");
+    let tl = (b.timeline || []).map((e) =>
+      "<span class='tl'>" + e.t.toFixed(3) + "s→<b class='mono'>" + e.value + "</b></span>"
+    ).join(" ");
+    if (b.truncated) tl += " <span class='hint'>+" + b.truncated + " more</span>";
+    if (b.kind === "constant") tl = "<span class='hint'>never changed</span>";
+    if (b.kind === "counter" && b.changes > 20)
+      tl = "<span class='hint'>ticks every frame — ignore for gear/button</span>";
+    h += "<tr class='kind-" + b.kind + "'><td class='mono'>[" + b.byte + "]</td>" +
+      "<td class='" + kindCls + "'>" + b.kind + "</td>" +
+      "<td>" + b.changes + "</td>" +
+      "<td class='mono'>" + esc(vals) + "</td>" +
+      "<td class='tlcell'>" + tl + "</td></tr>";
+  });
+  out.innerHTML = h + "</table>";
+}
+
+async function inspectId(id) {
+  const err = $("#inspErr"); err.textContent = "";
+  if (needLog(err)) return;
+  const want = (id || $("#inspId").value || "").trim();
+  if (!want) { err.textContent = "Pick a CAN ID."; return; }
+  $("#inspId").value = want;
+  busy($("#inspBtn"), true);
+  try {
+    const j = await postJSON("/api/inspect", { token: TOKEN, id: want });
+    if (j.error) err.textContent = j.error;
+    else renderInspect(j);
+  } catch (ex) { err.textContent = ex; }
+  busy($("#inspBtn"), false, "Watch");
+}
+
+$("#inspBtn").onclick = () => inspectId();
+$("#inspId").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") inspectId();
+});
+
 $("#logBtn").onclick = async () => {
   const err = $("#logErr"); err.textContent = "";
   const f = $("#logFile").files[0];
@@ -61,13 +123,11 @@ $("#logBtn").onclick = async () => {
       const info = $("#logInfo");
       info.hidden = false;
       info.innerHTML = "Loaded <b>" + esc(j.filename) + "</b> — " +
-        j.frames.toLocaleString() + " frames across " + j.n_ids + " CAN IDs. Now use the other tabs.";
-      let h = "<table><tr><th>CAN ID</th><th>Frames</th><th>DLC</th><th>Cycle (ms)</th></tr>";
-      j.ids.forEach((x) => {
-        h += "<tr><td class='mono'>" + x.id + "</td><td>" + x.frames +
-          "</td><td>" + x.dlc + "</td><td>" + x.cycle_ms + "</td></tr>";
-      });
-      $("#idTableWrap").innerHTML = h + "</table>";
+        j.frames.toLocaleString() + " frames across " + j.n_ids + " CAN IDs. " +
+        "Click any ID below to watch which bytes changed.";
+      renderIdTable(j.ids);
+      $("#inspOut").innerHTML = "";
+      $("#inspErr").textContent = "";
     }
   } catch (ex) { err.textContent = ex; }
   busy($("#logBtn"), false, "Load log");
@@ -200,11 +260,10 @@ $("#rvStop").onclick = async () => {
   st.className = "badge loaded";
   const done = $("#rvDone"); done.hidden = false;
   done.innerHTML = "Recorded <b>" + esc(j.filename) + "</b> — " + j.frames.toLocaleString() +
-    " frames, " + j.n_ids + " IDs. <b>Loaded into the analysis</b> — go to Find / Speed / Gear. " +
+    " frames, " + j.n_ids + " IDs. <b>Loaded into the analysis</b> — click an ID on the Log tab to watch bytes. " +
     "<a href='/api/live/download?token=" + encodeURIComponent(j.token) + "'>Download file</a>";
-  let h = "<table><tr><th>CAN ID</th><th>Frames</th><th>DLC</th><th>Cycle (ms)</th></tr>";
-  j.ids.forEach((x) => { h += "<tr><td class='mono'>" + x.id + "</td><td>" + x.frames + "</td><td>" + x.dlc + "</td><td>" + x.cycle_ms + "</td></tr>"; });
-  $("#idTableWrap").innerHTML = h + "</table>";
+  renderIdTable(j.ids || []);
+  $("#inspOut").innerHTML = "";
 };
 
 /* ---- Find ---- */
@@ -419,6 +478,40 @@ function renderMeta() {
   fm.innerHTML = "Hunting: <b>" + (action || "(unlabelled)") + "</b>" +
     (title ? " on " + esc(title) : "") +
     (labels ? " · you did “" + labels + "”" : "");
+}
+
+/* ---- TX Test ---- */
+async function txRefresh() {
+  try {
+    const j = await (await fetch("/api/tx/status")).json();
+    $("#txEnable").checked = !!j.enabled;
+    $("#txState").textContent = j.estop ? "E-STOP latched" : (j.enabled ? "TX ON" : "TX off");
+    $("#txState").className = "badge " + (j.estop ? "bad" : (j.enabled ? "loaded" : "muted"));
+    $("#txSend").disabled = !j.enabled;
+  } catch (ex) { /* ignore */ }
+}
+if ($("#txEnable")) {
+  $("#txEnable").onchange = async () => { await postJSON("/api/tx/enable", { enabled: $("#txEnable").checked }); txRefresh(); };
+  $("#txEstop").onclick = async () => { await postJSON("/api/tx/estop", {}); txRefresh(); };
+  $("#txSend").onclick = async () => {
+    const err = $("#txErr"); err.textContent = ""; $("#txOut").innerHTML = "";
+    busy($("#txSend"), true);
+    try {
+      const body = { id: $("#txId").value, data: $("#txData").value, count: $("#txCount").value, interval_ms: $("#txInterval").value };
+      if ($("#txChk").checked && TOKEN) body.checksum_token = TOKEN;
+      const j = await postJSON("/api/tx/send", body);
+      if (j.error) { err.textContent = j.error; }
+      else {
+        let h = "<div class='info'>Sent <b>" + j.count + "</b> frame(s) to <b>" + esc(j.id) + "</b> @ " + j.interval_ms + " ms · checksum: " + esc(j.checksum) + "</div>";
+        h += "<table><tr><th class='rank'>#</th><th>data sent</th></tr>";
+        (j.sent || []).forEach((s, i) => { h += "<tr><td class='rank'>" + i + "</td><td class='mono'>" + esc(s) + "</td></tr>"; });
+        $("#txOut").innerHTML = h + "</table>";
+      }
+    } catch (ex) { err.textContent = ex; }
+    busy($("#txSend"), false, "Send burst");
+    txRefresh();
+  };
+  txRefresh();
 }
 
 function card(k, v) { return "<div class='card'><div class='k'>" + esc(k) + "</div><div class='v'>" + v + "</div></div>"; }

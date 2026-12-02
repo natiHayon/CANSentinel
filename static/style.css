@@ -116,3 +116,14 @@ td.rank{color:var(--mut);width:34px}
 
 .foot{color:#5b6377;font-size:12px;text-align:center;padding:18px;border-top:1px solid var(--line)}
 h2.sub{font-size:15px;margin:18px 0 6px;color:var(--fg)}
+
+/* ID watch / inspect */
+tr.idrow:hover td{background:#1a2740}
+tr.kind-held td{background:#12241d}
+tr.kind-held:hover td{background:#163028}
+tr.kind-counter td, tr.kind-constant td{opacity:.72}
+.tlcell{font-size:12px;line-height:1.7;max-width:420px}
+.tl{display:inline-block;margin:0 8px 2px 0;padding:1px 6px;border-radius:6px;
+  background:var(--chip);border:1px solid var(--line);white-space:nowrap}
+.tl b{color:var(--accent)}
+.mut{color:var(--mut)}

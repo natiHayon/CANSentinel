@@ -39,6 +39,7 @@ import live_decode as ld
 import immobilizer as imo
 import find_continuous as fc
 import find_gears as fg
+import tx
 from canlink.bus import BusManager
 from canlink.drivers import create_driver, list_serial_ports
 from canlink.drivers.base import DriverError
@@ -140,6 +141,83 @@ def upload():
                        n_ids=nids, ids=ids, meta=_log_meta(LOGS[token]))
     except Exception as e:
         return jsonify(error=f"could not read log: {e}"), 400
+
+
+@app.post("/api/inspect")
+def inspect_id():
+    """Watch one CAN ID in a loaded log: per-byte change count, distinct
+    values, and a timeline of every value change. Made for the identify loop
+    — shift gear / press button, then see which byte flipped."""
+    d = request.get_json(force=True) or {}
+    token = d.get("token")
+    if token not in LOGS:
+        return jsonify(error="load a log first"), 400
+    want = (d.get("id") or "").strip()
+    if not want:
+        return jsonify(error="pick a CAN ID (e.g. 0x118)"), 400
+    try:
+        cid = int(want, 16) if want.lower().startswith("0x") else int(want, 0)
+    except ValueError:
+        return jsonify(error=f"bad id {want!r}"), 400
+    try:
+        frames = fe.load_log(LOGS[token])
+        series = fe.build_series(frames)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+    if cid not in series:
+        return jsonify(error=f"ID 0x{cid:X} not in this log"), 404
+    s = series[cid]
+    t0 = float(s.t[0]) if s.t.size else 0.0
+    cyc = float(np.median(np.diff(s.t)) * 1000) if s.t.size > 1 else 0.0
+    max_events = 40
+    bytes_out = []
+    for b in range(s.length):
+        col = s.payload[:, b].astype(np.int64)
+        uniq = [int(x) for x in np.unique(col)]
+        idxs = np.where(np.diff(col) != 0)[0] + 1
+        n_chg = int(idxs.size)
+        n = int(col.size)
+        change_frac = n_chg / max(1, n - 1)
+        if len(uniq) == 1:
+            kind = "constant"
+        elif fe._byte_is_counter(col) or (change_frac > 0.8 and len(uniq) >= 8):
+            kind = "counter"
+        elif 2 <= len(uniq) <= 8 and change_frac <= 0.25:
+            kind = "held"          # gear / lock / mode — what you want
+        else:
+            kind = "noisy"
+        events = []
+        if n:
+            events.append({
+                "t": 0.0,
+                "value": f"0x{int(col[0]):02X}",
+                "bin": f"{int(col[0]):08b}",
+            })
+        show = idxs if idxs.size <= max_events else idxs[:max_events]
+        for i in show:
+            v = int(col[i])
+            events.append({
+                "t": round(float(s.t[i]) - t0, 3),
+                "value": f"0x{v:02X}",
+                "bin": f"{v:08b}",
+            })
+        truncated = int(idxs.size - show.size) if idxs.size > max_events else 0
+        bytes_out.append({
+            "byte": b,
+            "kind": kind,
+            "changes": n_chg,
+            "distinct": len(uniq),
+            "values": [f"0x{v:02X}" for v in uniq[:16]],
+            "timeline": events,
+            "truncated": truncated,
+        })
+    # interesting first: held → noisy → counter → constant
+    order = {"held": 0, "noisy": 1, "counter": 2, "constant": 3}
+    bytes_out.sort(key=lambda x: (order.get(x["kind"], 9), x["byte"]))
+    return jsonify(
+        id=f"0x{cid:X}", frames=int(s.n), dlc=int(s.length),
+        cycle_ms=round(cyc, 1), bytes=bytes_out,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +488,17 @@ os.makedirs(CAPS_DIR, exist_ok=True)
 
 _bus = BusManager()
 _record: dict = {"active": False, "meta": {}}
+_tx: dict = {"enabled": False, "estop": False}
+
+
+def _tx_guard():
+    if _tx["estop"]:
+        raise DriverError("Emergency stop is latched.")
+    if not _tx["enabled"]:
+        raise DriverError("Transmit is disabled (safety gate).")
+
+
+_bus.transmit_guard = _tx_guard
 
 
 def _capture_filename(meta: dict) -> str:
@@ -557,6 +646,81 @@ def live_download():
     name = os.path.basename(path).split("_", 1)[-1]
     return send_file(path, as_attachment=True, download_name=name,
                      mimetype="application/json")
+
+
+# ---------------------------------------------------------------------------
+# transmit / bench test (tx) - the ONLY path that sends. Gated: OFF by default,
+#   denylist-protected (diag/UDS IDs blocked), emergency stop, rate/size limited.
+# ---------------------------------------------------------------------------
+
+@app.get("/api/tx/status")
+def tx_status():
+    return jsonify(enabled=_tx["enabled"], estop=_tx["estop"], connected=_bus.connected,
+                   floor_ms=tx.PERIOD_MS_FLOOR, max_count=tx.REPEAT_CEILING)
+
+
+@app.post("/api/tx/enable")
+def tx_enable():
+    on = bool((request.get_json(force=True, silent=True) or {}).get("enabled"))
+    _tx["enabled"] = on
+    if on:
+        _tx["estop"] = False
+    return jsonify(ok=True, enabled=_tx["enabled"], estop=_tx["estop"])
+
+
+@app.post("/api/tx/estop")
+def tx_estop():
+    _tx["estop"] = True
+    _tx["enabled"] = False
+    return jsonify(ok=True, enabled=False, estop=True)
+
+
+@app.post("/api/tx/send")
+def tx_send():
+    from canlink.denylist import is_denied, reason
+    from canlink.frame import CanFrame
+    if not _bus.connected:
+        return jsonify(error="Connect to a bus first (Live tab)."), 409
+    if _tx["estop"]:
+        return jsonify(error="Emergency stop is latched. Re-enable to resume."), 403
+    if not _tx["enabled"]:
+        return jsonify(error="Transmit is OFF. Flip the enable switch first (safety gate)."), 403
+    d = request.get_json(force=True, silent=True) or {}
+    try:
+        cid = int(str(d.get("id", "")).strip().lower().replace("0x", ""), 16)
+    except ValueError:
+        return jsonify(error="Enter a hex ID like 0x158."), 400
+    try:
+        base = bytearray.fromhex(str(d.get("data", "")).replace(" ", ""))
+    except ValueError:
+        return jsonify(error="Data must be hex bytes, e.g. 11 11 01 01 ..."), 400
+    ext = bool(d.get("ext"))
+    if is_denied(cid, ext):
+        return jsonify(error="TX refused: " + reason(cid, ext)), 403
+    count = max(1, min(int(d.get("count", 1) or 1), tx.REPEAT_CEILING))
+    interval = max(tx.PERIOD_MS_FLOOR, float(d.get("interval_ms", 50) or 50))
+    if count * interval > tx.DURATION_MS_CEILING:
+        return jsonify(error=f"Burst too long (>{tx.DURATION_MS_CEILING // 1000}s). Use fewer frames or a shorter interval."), 400
+    plan = None
+    tok = d.get("checksum_token")
+    if tok and tok in LOGS:
+        plan, _ = tx.crack_id(LOGS[tok], cid)
+    sent = []
+    for i in range(count):
+        if _tx["estop"]:
+            break
+        data = bytearray(base)
+        if plan is not None:
+            plan.apply(data, i)
+        try:
+            _bus.send(CanFrame(can_id=cid, data=bytes(data), is_extended=ext, direction="tx"))
+        except Exception as e:
+            return jsonify(error=f"Send failed: {e}", sent=sent), 400
+        sent.append(" ".join("%02X" % b for b in data))
+        if i < count - 1:
+            time.sleep(interval / 1000.0)
+    return jsonify(ok=True, id="0x%X" % cid, count=len(sent), interval_ms=interval,
+                   checksum=(plan.describe() if plan else "none"), sent=sent)
 
 
 # ---------------------------------------------------------------------------

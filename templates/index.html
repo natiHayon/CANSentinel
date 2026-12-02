@@ -10,7 +10,7 @@
 <header class="topbar">
   <div class="brand">CAN<span>Sentinel</span></div>
   <div class="badges">
-    <span class="badge safe" title="This UI never opens a CAN interface and never transmits.">READ-ONLY &middot; offline</span>
+    <span class="badge safe" title="The find / analysis tools never transmit. Live is listen-only; TX Test transmits only when you enable it.">analysis read-only</span>
     <span id="logStatus" class="badge muted">no log loaded</span>
   </div>
 </header>
@@ -24,6 +24,7 @@
   <button class="tab" data-tab="checksum">Counter &amp; checksum</button>
   <button class="tab" data-tab="profile">Profile</button>
   <button class="tab" data-tab="replay">Replay</button>
+  <button class="tab" data-tab="tx">TX Test</button>
 </nav>
 
 <main>
@@ -40,6 +41,18 @@
     <div id="logInfo" class="info" hidden></div>
     <div id="logMeta" class="metacard" hidden></div>
     <div id="idTableWrap" class="tablewrap"></div>
+
+    <h2 class="sub">Watch one ID <span class="hint">click a row above, or type an ID</span></h2>
+    <p class="lede" style="margin-top:0">Track a single message and see which <b>bytes actually changed</b> when you did the thing.
+      Held bytes (few stable values) are listed first — those are gear / lock / mode. Counters that tick every frame are pushed down.</p>
+    <div class="row">
+      <label class="inline">CAN ID
+        <input id="inspId" type="text" placeholder="0x118" style="width:110px">
+      </label>
+      <button id="inspBtn" class="primary">Watch</button>
+    </div>
+    <div id="inspErr" class="err"></div>
+    <div id="inspOut" class="tablewrap"></div>
   </section>
 
   <!-- LIVE -->
@@ -195,10 +208,10 @@
   <!-- GEAR -->
   <section class="panel" id="tab-gear">
     <h1>Find the gear selector <span class="sim" style="background:var(--good);color:#03130f">GATE</span></h1>
-    <p class="lede">The other standstill gate is <b>gear in P/N</b>. Gear is a small <b>held</b> bit-field (a nibble) &mdash; not a button and not a whole byte &mdash; so it needs its own search. Shift through the gears during the capture (<b>P &rarr; R &rarr; N &rarr; D &rarr; &hellip;</b>), tell it how many positions you used, and it finds the latched sub-field that holds that many stable levels.</p>
+    <p class="lede">The other standstill gate is <b>gear in P/N</b>. Gear is a small <b>held</b> bit-field (a nibble) &mdash; not a button and not a whole byte &mdash; so it needs its own search. Shift through the gears during the capture (<b>P &rarr; R &rarr; N &rarr; D &rarr; &hellip;</b>), tell it how many <b>distinct positions</b> you used (D↔R only → <b>2</b>, not how many times you shifted), and it finds the latched sub-field that holds that many stable levels. Or use <b>Watch one ID</b> on the Log tab to eyeball the bytes yourself.</p>
     <div class="row">
-      <label>Positions <span class="hint">how many gears</span>
-        <input id="gPos" type="number" min="2" placeholder="e.g. 4">
+      <label>Positions <span class="hint">distinct gears (D+R = 2)</span>
+        <input id="gPos" type="number" min="2" placeholder="e.g. 2">
       </label>
       <label class="inline">Only these IDs <span class="hint">optional</span>
         <input id="gOnly" type="text" placeholder="0x3C0">
@@ -257,6 +270,31 @@
     <textarea id="repJson" class="code" spellcheck="false" placeholder="Decode profile JSON, or click &quot;Load example decode profile&quot;."></textarea>
     <div id="repErr" class="err"></div>
     <div id="repOut"></div>
+  </section>
+
+  <!-- TX TEST -->
+  <section class="panel" id="tab-tx">
+    <h1>TX Test <span class="sim" style="background:var(--bad);color:#fff">TRANSMIT</span></h1>
+    <div class="verdict fail" style="margin-bottom:14px">
+      This <b>sends real CAN frames onto the bus</b>. Use it on <b>your own vehicle or a bench only</b> &mdash; car at a standstill, engine off. Diagnostic / UDS IDs are blocked, and transmit stays OFF until you flip the switch below.
+    </div>
+    <div class="row">
+      <label class="check"><input id="txEnable" type="checkbox"> <b>Enable transmit</b> (safety gate)</label>
+      <span id="txState" class="badge muted">TX off</span>
+      <button id="txEstop" style="background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700">&#9632; EMERGENCY STOP</button>
+    </div>
+    <div class="grid">
+      <label>CAN ID <input id="txId" type="text" placeholder="0x158"></label>
+      <label>Count <span class="hint">frames</span><input id="txCount" type="number" min="1" value="1"></label>
+      <label>Interval (ms) <span class="hint">&ge; 5</span><input id="txInterval" type="number" min="5" value="50"></label>
+    </div>
+    <label style="display:block;margin-bottom:10px">Data (hex bytes)
+      <input id="txData" type="text" class="mono" placeholder="11 11 01 01 00 00 00 00" style="width:100%">
+    </label>
+    <label class="check" style="margin-bottom:12px"><input id="txChk" type="checkbox"> Regenerate counter + checksum from the loaded log (for messages that carry one)</label>
+    <div class="row"><button id="txSend" class="primary" disabled>Send burst</button></div>
+    <div id="txErr" class="err"></div>
+    <div id="txOut" class="tablewrap"></div>
   </section>
 </main>
 
