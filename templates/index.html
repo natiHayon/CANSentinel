@@ -295,6 +295,16 @@
     <div class="row"><button id="txSend" class="primary" disabled>Send burst</button></div>
     <div id="txErr" class="err"></div>
     <div id="txOut" class="tablewrap"></div>
+
+    <h2 class="sub">Sequence <span class="hint">several frames, one after another</span></h2>
+    <p class="hint">One frame per line &mdash; ID then hex bytes, e.g. <span class="mono">0x158 11 11 01 01 00 00 00 00</span></p>
+    <textarea id="txSeq" class="code" spellcheck="false" style="min-height:120px" placeholder="0x158 11 11 01 01 00 00 00 00&#10;0x1D8 A9 F1 01 01 00 00 00 00&#10;0x250 D0 0F 01 04 00 00 00 00"></textarea>
+    <div class="row">
+      <label>Delay between frames (ms) <span class="hint">&ge; 5</span><input id="txSeqDelay" type="number" min="5" value="50"></label>
+      <label>Repeat sequence <input id="txSeqRepeat" type="number" min="1" value="1"></label>
+      <button id="txSeqSend" class="primary" disabled>Send sequence</button>
+    </div>
+    <div id="txSeqOut" class="tablewrap"></div>
   </section>
 </main>
 

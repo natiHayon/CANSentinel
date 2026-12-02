@@ -723,6 +723,78 @@ def tx_send():
                    checksum=(plan.describe() if plan else "none"), sent=sent)
 
 
+@app.post("/api/tx/sequence")
+def tx_sequence():
+    """Send several different frames in order, each separated by a fixed delay."""
+    from canlink.denylist import is_denied, reason
+    from canlink.frame import CanFrame
+    if not _bus.connected:
+        return jsonify(error="Connect to a bus first (Live tab)."), 409
+    if _tx["estop"]:
+        return jsonify(error="Emergency stop is latched. Re-enable to resume."), 403
+    if not _tx["enabled"]:
+        return jsonify(error="Transmit is OFF. Flip the enable switch first (safety gate)."), 403
+    d = request.get_json(force=True, silent=True) or {}
+    ext = bool(d.get("ext"))
+    delay = max(tx.PERIOD_MS_FLOOR, float(d.get("delay_ms", 50) or 50))
+    repeat = max(1, min(int(d.get("repeat", 1) or 1), 100))
+
+    seq = []
+    for item in (d.get("frames") or []):
+        if isinstance(item, dict):
+            ids, datas = item.get("id", ""), item.get("data", "")
+        else:
+            toks = str(item).split(None, 1)
+            ids, datas = (toks[0] if toks else ""), (toks[1] if len(toks) > 1 else "")
+        if not str(ids).strip():
+            continue
+        try:
+            cid = int(str(ids).strip().lower().replace("0x", ""), 16)
+        except ValueError:
+            return jsonify(error=f"Bad ID {ids!r} (use hex, e.g. 0x158)."), 400
+        try:
+            data = bytearray.fromhex(str(datas).replace(" ", ""))
+        except ValueError:
+            return jsonify(error=f"Bad data for {ids} (hex bytes only)."), 400
+        if is_denied(cid, ext):
+            return jsonify(error="TX refused: " + reason(cid, ext)), 403
+        seq.append((cid, data))
+    if not seq:
+        return jsonify(error="Add at least one frame (one per line: ID then hex bytes)."), 400
+    total = len(seq) * repeat
+    if total > tx.REPEAT_CEILING:
+        return jsonify(error=f"Too many frames ({total} > {tx.REPEAT_CEILING})."), 400
+    if total * delay > tx.DURATION_MS_CEILING:
+        return jsonify(error=f"Sequence too long (>{tx.DURATION_MS_CEILING // 1000}s). Fewer frames or a shorter delay."), 400
+
+    plans = {}
+    tok = d.get("checksum_token")
+    if tok and tok in LOGS:
+        for cid, _ in seq:
+            if cid not in plans:
+                plans[cid], _ = tx.crack_id(LOGS[tok], cid)
+    counters, sent = {}, []
+    for _r in range(repeat):
+        for cid, data in seq:
+            if _tx["estop"]:
+                break
+            frame = bytearray(data)
+            plan = plans.get(cid)
+            if plan is not None:
+                i = counters.get(cid, 0)
+                plan.apply(frame, i)
+                counters[cid] = i + 1
+            try:
+                _bus.send(CanFrame(can_id=cid, data=bytes(frame), is_extended=ext, direction="tx"))
+            except Exception as e:
+                return jsonify(error=f"Send failed: {e}", sent=sent), 400
+            sent.append("0x%X  %s" % (cid, " ".join("%02X" % b for b in frame)))
+            time.sleep(delay / 1000.0)
+        if _tx["estop"]:
+            break
+    return jsonify(ok=True, frames=len(sent), delay_ms=delay, repeat=repeat, sent=sent)
+
+
 # ---------------------------------------------------------------------------
 # page
 # ---------------------------------------------------------------------------

@@ -488,6 +488,7 @@ async function txRefresh() {
     $("#txState").textContent = j.estop ? "E-STOP latched" : (j.enabled ? "TX ON" : "TX off");
     $("#txState").className = "badge " + (j.estop ? "bad" : (j.enabled ? "loaded" : "muted"));
     $("#txSend").disabled = !j.enabled;
+    if ($("#txSeqSend")) $("#txSeqSend").disabled = !j.enabled;
   } catch (ex) { /* ignore */ }
 }
 if ($("#txEnable")) {
@@ -509,6 +510,25 @@ if ($("#txEnable")) {
       }
     } catch (ex) { err.textContent = ex; }
     busy($("#txSend"), false, "Send burst");
+    txRefresh();
+  };
+  $("#txSeqSend").onclick = async () => {
+    const err = $("#txErr"); err.textContent = ""; $("#txSeqOut").innerHTML = "";
+    busy($("#txSeqSend"), true);
+    try {
+      const lines = $("#txSeq").value.split("\n").map((l) => l.trim()).filter((l) => l);
+      const body = { frames: lines, delay_ms: $("#txSeqDelay").value, repeat: $("#txSeqRepeat").value };
+      if ($("#txChk").checked && TOKEN) body.checksum_token = TOKEN;
+      const j = await postJSON("/api/tx/sequence", body);
+      if (j.error) { err.textContent = j.error; }
+      else {
+        let h = "<div class='info'>Sent <b>" + j.frames + "</b> frame(s) · " + j.delay_ms + " ms apart · repeat " + j.repeat + "</div>";
+        h += "<table><tr><th class='rank'>#</th><th>frame sent</th></tr>";
+        (j.sent || []).forEach((s, i) => { h += "<tr><td class='rank'>" + i + "</td><td class='mono'>" + esc(s) + "</td></tr>"; });
+        $("#txSeqOut").innerHTML = h + "</table>";
+      }
+    } catch (ex) { err.textContent = ex; }
+    busy($("#txSeqSend"), false, "Send sequence");
     txRefresh();
   };
   txRefresh();
