@@ -516,8 +516,12 @@ if ($("#txEnable")) {
     const err = $("#txErr"); err.textContent = ""; $("#txSeqOut").innerHTML = "";
     busy($("#txSeqSend"), true);
     try {
-      const lines = $("#txSeq").value.split("\n").map((l) => l.trim()).filter((l) => l);
-      const body = { frames: lines, delay_ms: $("#txSeqDelay").value, repeat: $("#txSeqRepeat").value };
+      const frames = Array.from(document.querySelectorAll("#txSeqRows .txseqrow")).map((r) => ({
+        id: r.querySelector(".seqid").value.trim(),
+        data: r.querySelector(".seqdata").value.trim(),
+      })).filter((f) => f.id);
+      if (!frames.length) { err.textContent = "Add at least one frame."; busy($("#txSeqSend"), false, "Send sequence"); return; }
+      const body = { frames: frames, delay_ms: $("#txSeqDelay").value, repeat: $("#txSeqRepeat").value };
       if ($("#txChk").checked && TOKEN) body.checksum_token = TOKEN;
       const j = await postJSON("/api/tx/sequence", body);
       if (j.error) { err.textContent = j.error; }
@@ -531,6 +535,22 @@ if ($("#txEnable")) {
     busy($("#txSeqSend"), false, "Send sequence");
     txRefresh();
   };
+  function addSeqRow(id, data) {
+    const row = document.createElement("div");
+    row.className = "row txseqrow";
+    row.style.marginBottom = "8px";
+    row.innerHTML =
+      "<input class='seqid mono' type='text' placeholder='0x158' style='width:92px'>" +
+      "<input class='seqdata mono' type='text' placeholder='11 11 01 01 00 00 00 00' style='flex:1;min-width:180px'>" +
+      "<button class='seqdel' title='remove frame' style='width:38px'>✕</button>";
+    if (id) row.querySelector(".seqid").value = id;
+    if (data) row.querySelector(".seqdata").value = data;
+    row.querySelector(".seqdel").onclick = () => row.remove();
+    $("#txSeqRows").appendChild(row);
+  }
+  $("#txSeqAdd").onclick = () => addSeqRow();
+  addSeqRow();
+  addSeqRow();
   txRefresh();
 }
 

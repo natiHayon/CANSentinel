@@ -296,10 +296,11 @@
     <div id="txErr" class="err"></div>
     <div id="txOut" class="tablewrap"></div>
 
-    <h2 class="sub">Sequence <span class="hint">several frames, one after another</span></h2>
-    <p class="hint">One frame per line &mdash; ID then hex bytes, e.g. <span class="mono">0x158 11 11 01 01 00 00 00 00</span></p>
-    <textarea id="txSeq" class="code" spellcheck="false" style="min-height:120px" placeholder="0x158 11 11 01 01 00 00 00 00&#10;0x1D8 A9 F1 01 01 00 00 00 00&#10;0x250 D0 0F 01 04 00 00 00 00"></textarea>
+    <h2 class="sub">Sequence <span class="hint">build a burst: add frames, sent in order</span></h2>
+    <p class="hint">Each row is one frame &mdash; a CAN ID and its hex bytes. They fire top to bottom, <span class="mono">delay</span> ms apart.</p>
+    <div id="txSeqRows"></div>
     <div class="row">
+      <button id="txSeqAdd">+ Add frame</button>
       <label>Delay between frames (ms) <span class="hint">&ge; 5</span><input id="txSeqDelay" type="number" min="5" value="50"></label>
       <label>Repeat sequence <input id="txSeqRepeat" type="number" min="1" value="1"></label>
       <button id="txSeqSend" class="primary" disabled>Send sequence</button>
